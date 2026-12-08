@@ -8,7 +8,7 @@ Simulation and offboard-control stack for the GNC team (path planning and drone 
 |---|---|
 | `setup_gnc_env.sh` | One-time setup. Builds the XRCE agent, the Python venv, and the ROS 2 workspace (px4_msgs, comms' avc_msgs, avc_interfaces, gnc_offboard), and adds the `gnc` shortcut. Safe to re-run. |
 | `gnc.repos` | vcstool manifest pinning comms' `avc-comms-ws` (source of `avc_msgs`) to an exact commit. |
-| `start_sim.sh` | Starts Gazebo, PX4, the agent and a dev shell in one tmux window. `-H` runs without the Gazebo window. |
+| `start_sim.sh` | Starts Gazebo, PX4, the agent and a dev shell in one tmux window. `-H` runs without the Gazebo window; `-M` also runs the mission (settings menu, then a second window with camera_fov, mission_manager, the state and a command shell). |
 | `doctor.sh` | Health check. Run it while the sim is up and it reports what's working and what isn't: builds, processes, agent count, and whether ROS 2 can see PX4's topics. |
 | `gnc_env.sh` | Loads ROS 2, the workspace and the venv in the right order. You normally just type `gnc`. |
 | `generate_avc_world.py` | Builds a random AVC field (15×15 yd, start zone, dice, obstacles 5 ft apart) plus a JSON manifest of ground truth. |
@@ -80,10 +80,33 @@ ros2 interface show avc_msgs/msg/MissionState
 ~/dev/avc-gnc/start_sim.sh              # sim with the current world
 ~/dev/avc-gnc/start_sim.sh -H           # same, no Gazebo window (much lighter)
 ~/dev/avc-gnc/start_sim.sh -c 3 -s 12 -k ne   # new world: challenge 3, seed 12, NE start
+~/dev/avc-gnc/start_sim.sh -M          # sim + mission: pick the run's settings, then fly
+~/dev/avc-gnc/start_sim.sh -M -y       # same, with the last run's settings (no menu)
 ~/dev/avc-gnc/start_sim.sh stop         # shut everything down
 gz sim -g                               # open the Gazebo window on a headless sim
 ```
-Once PX4's pane settles, fly from the dev pane (bottom right): `ros2 run gnc_offboard mission_manager`,
+**One-command mission run (`-M`).** A menu sets the world (keep, or new challenge / seed /
+corner), the Gazebo window, the target color, whether to send the `retrieve` automatically,
+`search_pattern`, `search_rows_along`, `search_altitude_m`, `cruise_speed_mps`, `max_accel_mps2`,
+`descent_rate_mps` (blank = `mission.yaml`'s value), camera_fov's `wrong_color_first`
+and noise, and extra `-p` arguments for either node. Choices are saved in
+`~/.config/avc_sim/mission.env` and shown next time; `-c/-s/-k/-H` on the command line override
+the menu's world and Gazebo choices. A second tmux window, `mission`, then opens:
+
+| Pane | Runs |
+|---|---|
+| top left | `camera_fov` (Perception stand-in), once PX4 is up |
+| top right | `mission_manager` with the chosen parameters, once PX4 is up |
+| bottom left | `/mission/state` echo |
+| bottom right | command shell: sets `COM_RC_IN_MODE 4` in PX4, then sends `intent retrieve <target>` if auto-start is on |
+
+Send intents from any `gnc` shell with `intent` (a menu) or directly: `intent retrieve blue`,
+`intent update_only red`, `intent pause`, `intent resume`, `intent abort`. It picks a fresh
+`intent_id` each time. Each pane's command is typed into its shell, so Ctrl+C and then Up + Enter
+restarts it (edit the line first to change a parameter). Ctrl+b n / p switches between the `sim`
+and `mission` windows.
+
+Without `-M`: once PX4's pane settles, fly from the dev pane (bottom right): `ros2 run gnc_offboard mission_manager`,
 then start it with a `retrieve` intent (full steps in [Flying mission_manager](#flying-mission_manager-sitl)).
 To fly a fixed search pattern instead: `ros2 run gnc_offboard mission_lawnmower` (see
 [Comparing fixed search patterns](#comparing-fixed-search-patterns)).
@@ -373,6 +396,9 @@ The SITL x500 has no rangefinder and PX4's DDS bridge does not publish `/fmu/out
 so `camera_fov` publishes a stand-in there (height above the ground from odometry). PX4 auto-disarms
 about 2 s after touchdown (`COM_DISARM_LAND`, also in offboard); LIFTOFF re-arms.
 
+Shortcut: `~/dev/avc-gnc/start_sim.sh -M` does steps 1–4 for you (see [Daily use](#daily-use)), and
+`intent` replaces the `ros2 topic pub ... /mission/intent` lines below. The manual steps:
+
 1. Start the sim (Gazebo + PX4 + XRCE agent + dev pane): `~/dev/avc-gnc/start_sim.sh -H`.
    Wait until PX4's pane says it is ready. If arming is denied for manual control, run
    `param set COM_RC_IN_MODE 4` in the PX4 pane.
@@ -417,8 +443,8 @@ about 2 s after touchdown (`COM_DISARM_LAND`, also in offboard); LIFTOFF re-arms
    ros2 param set /camera_fov drop_detections true
    ros2 param set /camera_fov heartbeat false
    ```
-   Compare search patterns with `-p search_pattern:=frontier` (or `zone_sweep`; default
-   `lawnmower`), saving each run's coverage with camera_fov's `output` parameter.
+   Compare search patterns with `-p search_pattern:=frontier` (or `inset_lawnmower`,
+   `zone_sweep`; default `lawnmower`), saving each run's coverage with camera_fov's `output` parameter.
 
 8. Descent and landing accuracy:
    ```bash

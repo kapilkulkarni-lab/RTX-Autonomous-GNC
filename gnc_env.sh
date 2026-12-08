@@ -53,3 +53,54 @@ echo "[gnc] ROS 2 $GNC_ROS_DISTRO | venv: ${VIRTUAL_ENV:-off} | PX4: $PX4_DIR"
 # WSL: DDS discovery over localhost UDP (no multicast / shared memory)
 export FASTRTPS_DEFAULT_PROFILES_FILE="$AVC_SIM_DIR/fastdds_localhost.xml"
 export FASTDDS_DEFAULT_PROFILES_FILE="$FASTRTPS_DEFAULT_PROFILES_FILE"
+
+# ---- sim helpers ---------------------------------------------------------------------------
+
+# gnc_wait_px4 [timeout_s]: wait until PX4's topics reach ROS 2 (agent and PX4 both up).
+gnc_wait_px4() {
+    local timeout="${1:-300}" t=0
+    echo -n "[gnc] waiting for PX4 topics"
+    until ros2 topic list 2>/dev/null | grep -q '^/fmu/out/vehicle_status'; do
+        if [ "$t" -ge "$timeout" ]; then echo " timed out after ${timeout}s" >&2; return 1; fi
+        echo -n "."; sleep 2; t=$((t + 2))
+    done
+    echo " ok"
+}
+
+# intent: send a mission intent on /mission/intent, with a fresh intent_id each time.
+#   intent                      menu (action, then color when needed)
+#   intent retrieve blue        intent update_only red      intent pause | resume | abort
+#   intent reset                restart the ids at 1 (start_sim.sh -M does this; a new
+#                               mission_manager accepts a lower id anyway, with a warning)
+intent() {
+    local idfile="${XDG_CACHE_HOME:-$HOME/.cache}/avc_sim/intent_id"
+    local action="${1:-}" color="${2:-}" colors=(red blue black yellow) id items c
+    mkdir -p "$(dirname "$idfile")"
+    if [ -z "$action" ]; then
+        command -v whiptail >/dev/null || { echo "usage: intent ACTION [COLOR]" >&2; return 2; }
+        action=$(whiptail --title "Mission intent" --menu "Send which intent?" 16 60 6 \
+            retrieve "go get a die (pick the color next)" \
+            update_only "change the target color only" \
+            pause "hover / hold where it is" \
+            resume "back to the paused state" \
+            abort "hover, then land in place" 3>&1 1>&2 2>&3) || return 1
+    fi
+    case "$action" in
+        reset) echo 0 >"$idfile"; echo "[gnc] intent ids reset"; return 0 ;;
+        retrieve|update_only)
+            if [ -z "$color" ]; then
+                command -v whiptail >/dev/null || { echo "intent $action needs a color" >&2; return 2; }
+                items=(); for c in "${colors[@]}"; do items+=("$c" ""); done
+                color=$(whiptail --title "Mission intent" --menu "Target color for $action" \
+                    14 40 4 "${items[@]}" 3>&1 1>&2 2>&3) || return 1
+            fi ;;
+        pause|resume|abort) color="" ;;
+        *) echo "intent: unknown action '$action' (retrieve, update_only, pause, resume, abort, reset)" >&2
+           return 2 ;;
+    esac
+    id=$(( $(cat "$idfile" 2>/dev/null || echo 0) + 1 ))
+    echo "$id" >"$idfile"
+    echo "[gnc] intent $id: $action${color:+ $color}"
+    ros2 topic pub --once -w 1 /mission/intent avc_msgs/msg/Intent \
+        "{intent_id: $id, action: $action, target_color: '$color'}"
+}
