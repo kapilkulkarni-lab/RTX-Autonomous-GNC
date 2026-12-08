@@ -55,6 +55,9 @@ mission_manager:
     coverage_cell_m: 0.5          # coverage memory cell size
     wall_margin_m: 1.0            # TBD: fly no closer than this to the field edge
     obstacle_clearance_m: 0.5     # TBD: keep this far from obstacle edges
+    search_over_obstacles: true   # SEARCHING plans its pattern straight over obstacles (search
+                                  # altitude clears them); false: route the pattern around them.
+                                  # APPROACHING and RETURNING always route around obstacles.
     cruise_speed_mps: 1.0         # TBD: peak speed per leg
     max_accel_mps2: 0.5           # TBD
     acceptance_radius_m: 0.25     # waypoint reached within this

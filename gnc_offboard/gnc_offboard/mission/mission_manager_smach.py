@@ -612,7 +612,8 @@ class Takeoff(MissionStateBase):
 class Searching(MissionStateBase):
     """Target check first: if Perception's dice map already holds the active color, leave at
     once. Otherwise fly the search pattern (search_pattern) at search altitude, skipping ground
-    the coverage memory already holds, and leave when the dice map reports the active color.
+    the coverage memory already holds (straight over obstacles with search_over_obstacles,
+    around them without), and leave when the dice map reports the active color.
     Field covered without the target: clear the coverage memory and search again."""
     NAME = S.SEARCHING
     OUTCOMES = ('target_known', 'target_found')
@@ -637,9 +638,11 @@ class Searching(MissionStateBase):
         # the field center), so the rows leave no gaps whatever the heading.
         width = self._min_width(alt, cfg.search_rows_along)
         spacing = max(width * (1.0 - cfg.search_overlap), cfg.coverage_cell_m)
+        # search_over_obstacles: the pattern flies straight over obstacles at search altitude.
+        obstacles = [] if cfg.search_over_obstacles else obstacles_of(_msg(snap.obstacles))
         path = plan_search(cfg.search_pattern, fc.area(cfg.wall_margin_m), (x, y),
                            self.ctx.coverage, max(width, cfg.coverage_cell_m), spacing,
-                           cfg.wall_margin_m, obstacles_of(_msg(snap.obstacles)),
+                           cfg.wall_margin_m, obstacles,
                            cfg.obstacle_clearance_m, rows_along=cfg.search_rows_along)
         if not path:
             if restarted:

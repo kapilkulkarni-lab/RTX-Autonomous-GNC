@@ -59,6 +59,9 @@ command -v gz >/dev/null || { echo "gz (Gazebo) not found on PATH" >&2; exit 1; 
 [ -x "$XRCE_AGENT" ] || { echo "XRCE agent not found at $XRCE_AGENT" >&2; exit 1; }
 [ -d "$PX4_DIR" ] || { echo "PX4 not found at $PX4_DIR" >&2; exit 1; }
 
+# shellcheck source=tools/sim_lib.sh
+source "$HERE/tools/sim_lib.sh"
+
 # -M: the run's settings, from the menu (tools/sim_menu.sh) or as last saved (-y). They are
 # read as M_<KEY> so they don't clash with the flags above.
 RUN_FILE="${XDG_CONFIG_HOME:-$HOME/.config}/avc_sim/mission.env"
@@ -71,8 +74,19 @@ if [ -n "$MISSION" ]; then
         case "$line" in [A-Z_]*=*) eval "M_$line" ;; esac
     done <"$RUN_FILE"
     if [ -z "$CHALLENGE$SEED$CORNER" ] && [ "${M_WORLD:-keep}" = new ]; then
-        CHALLENGE="${M_CHALLENGE:-2}" SEED="${M_SEED:-}" CORNER="${M_CORNER:-}"
+        if [ -z "${M_SEED:-}" ]; then           # hand-edited file: pick one and save it
+            M_SEED=$(random_seed)
+            sed -i "s/^SEED=.*/SEED=$M_SEED/" "$RUN_FILE"
+        fi
+        CHALLENGE="${M_CHALLENGE:-2}" SEED="$M_SEED" CORNER="${M_CORNER:-}"
+        echo "New world: challenge $CHALLENGE, seed $SEED, corner ${CORNER:-from the seed}"
     fi
+    # Numbers go to ROS as decimals (a double parameter rejects 1, takes 1.0).
+    for k in SEARCH_ALT CRUISE_SPEED MAX_ACCEL DESCENT_RATE NOISE; do
+        var="M_$k"
+        d=$(as_decimal "${!var:-}") || { echo "$RUN_FILE: $k='${!var}' is not a number" >&2; exit 1; }
+        printf -v "$var" '%s' "$d"
+    done
     [ -z "$HEADLESS" ] && HEADLESS="${M_HEADLESS:-}"
 fi
 
@@ -137,13 +151,15 @@ if [ -n "$MISSION" ]; then
     [ -n "${M_CRUISE_SPEED:-}" ] && MM_CMD+=" -p cruise_speed_mps:=$M_CRUISE_SPEED"
     [ -n "${M_MAX_ACCEL:-}" ] && MM_CMD+=" -p max_accel_mps2:=$M_MAX_ACCEL"
     [ -n "${M_DESCENT_RATE:-}" ] && MM_CMD+=" -p descent_rate_mps:=$M_DESCENT_RATE"
+    [ -n "${M_FACE_CENTER:-}" ] && MM_CMD+=" -p face_center:=$M_FACE_CENTER"
+    [ -n "${M_SEARCH_OVER:-}" ] && MM_CMD+=" -p search_over_obstacles:=$M_SEARCH_OVER"
     [ -n "${M_MISSION_ARGS:-}" ] && MM_CMD+=" $M_MISSION_ARGS"
     STATE_CMD="ros2 topic echo /mission/state avc_msgs/msg/MissionState --qos-reliability reliable --qos-durability transient_local"
     # Command pane: once PX4 is up, allow arming without RC (SITL) and send the retrieve.
     GO_CMD="gnc_wait_px4 && tmux send-keys -t '$PX4_PANE' 'param set COM_RC_IN_MODE 4' Enter"
     GO_CMD+=" && intent reset"
     [ -n "${M_AUTO_START:-}" ] && GO_CMD+=" && intent retrieve $TARGET"
-    GO_CMD+="; echo '[gnc] intent (menu) | intent retrieve COLOR | pause | resume | abort'"
+    GO_CMD+="; echo '[gnc] intent (menu) | intent retrieve COLOR | pause | resume | return_to_start | abort'"
 
     new_pane() {   # new_pane <tmux split/new-window args...> -> pane id, shell with gnc env
         local id

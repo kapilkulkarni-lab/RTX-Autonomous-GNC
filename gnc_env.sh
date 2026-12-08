@@ -69,7 +69,8 @@ gnc_wait_px4() {
 
 # intent: send a mission intent on /mission/intent, with a fresh intent_id each time.
 #   intent                      menu (action, then color when needed)
-#   intent retrieve blue        intent update_only red      intent pause | resume | abort
+#   intent retrieve blue        intent update_only red
+#   intent pause | resume | return_to_start | abort
 #   intent reset                restart the ids at 1 (start_sim.sh -M does this; a new
 #                               mission_manager accepts a lower id anyway, with a warning)
 intent() {
@@ -78,11 +79,12 @@ intent() {
     mkdir -p "$(dirname "$idfile")"
     if [ -z "$action" ]; then
         command -v whiptail >/dev/null || { echo "usage: intent ACTION [COLOR]" >&2; return 2; }
-        action=$(whiptail --title "Mission intent" --menu "Send which intent?" 16 60 6 \
+        action=$(whiptail --title "Mission intent" --menu "Send which intent?" 17 60 7 \
             retrieve "go get a die (pick the color next)" \
             update_only "change the target color only" \
             pause "hover / hold where it is" \
             resume "back to the paused state" \
+            return_to_start "fly home and land" \
             abort "hover, then land in place" 3>&1 1>&2 2>&3) || return 1
     fi
     case "$action" in
@@ -94,8 +96,9 @@ intent() {
                 color=$(whiptail --title "Mission intent" --menu "Target color for $action" \
                     14 40 4 "${items[@]}" 3>&1 1>&2 2>&3) || return 1
             fi ;;
-        pause|resume|abort) color="" ;;
-        *) echo "intent: unknown action '$action' (retrieve, update_only, pause, resume, abort, reset)" >&2
+        pause|resume|return_to_start|abort) color="" ;;
+        *) echo "intent: unknown action '$action' (retrieve, update_only, pause, resume," \
+                "return_to_start, abort, reset)" >&2
            return 2 ;;
     esac
     id=$(( $(cat "$idfile" 2>/dev/null || echo 0) + 1 ))

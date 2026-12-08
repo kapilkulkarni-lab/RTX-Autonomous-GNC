@@ -8,6 +8,7 @@ import pytest
 from conftest import (Hover, OFFBOARD, battery, flight, heartbeat, intent, land_detected, position,
                       status, transitions_of)
 from gnc_offboard.mission import state_names as S
+from gnc_offboard.mission.search import PATTERNS
 from gnc_offboard.mission.mission_manager_smach import (
     ABORTED_OUT, MISSION_ABORTED, MISSION_COMPLETE, RETARGET_SEEN, RETARGET_UNSEEN,
     TRANSITIONS, AbortCause, Approaching, Descending, Liftoff, Returning, Searching, Standby,
@@ -331,6 +332,67 @@ def test_approaching_routes_around_obstacles(ctx, io, cfg, clock, feed):
     feed.set(obstacles=SimpleNamespace(obstacles=[SimpleNamespace(x=-2.0, y=-2.0, radius=0.5)]))
     state = make(Approaching, ctx, io, cfg, clock)
     assert len(state.follower.waypoints) > 2            # detour before the die
+
+
+# ---- search_over_obstacles ----------------------------------------------------------------------
+
+OBSTACLE = SimpleNamespace(x=0.0, y=-5.858, radius=0.5)      # on the lawnmower's first row
+
+
+def obstacle_feed(feed):
+    feed.set(obstacles=SimpleNamespace(obstacles=[OBSTACLE]))
+
+
+@pytest.mark.parametrize('over', [True, False])
+@pytest.mark.parametrize('pattern', PATTERNS)
+def test_search_over_obstacles_plans_without_obstacles(pattern, over, ctx, io, make_cfg, clock,
+                                                      feed, monkeypatch):
+    """Every pattern: true plans with no obstacles, false with Perception's obstacles."""
+    import gnc_offboard.mission.mission_manager_smach as mm
+    seen = []
+    real = mm.plan_search
+    monkeypatch.setattr(mm, 'plan_search',
+                        lambda *a, **k: seen.append(list(a[7])) or real(*a, **k))
+    cfg = make_cfg(search_pattern=pattern, search_over_obstacles=over)
+    airborne(ctx, feed, clock)
+    obstacle_feed(feed)
+    state = make(Searching, ctx, io, cfg, clock)
+    assert state.follower is not None and seen
+    assert seen[-1] == ([] if over else [(0.0, -5.858, 0.5)])
+
+
+def test_search_over_obstacles_flies_straight_over_them(ctx, io, make_cfg, clock, feed):
+    """true: the same path as with no obstacles at all; false: today's detour around them."""
+    def waypoints(over, obstacles):
+        c = make_cfg(search_over_obstacles=over)
+        ctx.coverage.clear()
+        airborne(ctx, feed, clock)
+        feed.set(obstacles=SimpleNamespace(obstacles=[OBSTACLE] if obstacles else []))
+        return make(Searching, ctx, io, c, clock).follower.waypoints
+
+    clear = waypoints(True, obstacles=False)
+    assert waypoints(True, obstacles=True) == clear
+    detour = waypoints(False, obstacles=True)
+    assert detour != clear and len(detour) > len(clear)
+    frame = ctx.field_config.frame
+    pts = [frame.to_field(n, e)[:2] for n, e, _ in detour]
+    for (ax, ay), (bx, by) in zip(pts, pts[1:]):               # every leg clears the obstacle
+        for t in [k / 50 for k in range(51)]:
+            x, y = ax + t * (bx - ax), ay + t * (by - ay)
+            assert math.hypot(x - OBSTACLE.x, y - OBSTACLE.y) >= OBSTACLE.radius - 1e-6
+
+
+@pytest.mark.parametrize('over', [True, False])
+def test_approach_and_return_still_route_around_obstacles(over, ctx, io, make_cfg, clock, feed):
+    cfg = make_cfg(search_over_obstacles=over)
+    airborne(ctx, feed, clock, dice=[('red', RED)])
+    # On the straight line from the start (-6.1, -6.1) to the die.
+    feed.set(obstacles=SimpleNamespace(obstacles=[SimpleNamespace(x=-2.0, y=-2.0, radius=0.5)]))
+    assert len(make(Approaching, ctx, io, cfg, clock).follower.waypoints) > 2
+    # Home from (4, 4): the same obstacle sits on the straight line to the start zone.
+    n, e, _ = ctx.field_config.frame.to_ned(4.0, 4.0)
+    feed.set(local_position=position(n, e, -2.5))
+    assert len(make(Returning, ctx, io, cfg, clock).follower.waypoints) > 2
 
 
 # ---- retarget -----------------------------------------------------------------------------------

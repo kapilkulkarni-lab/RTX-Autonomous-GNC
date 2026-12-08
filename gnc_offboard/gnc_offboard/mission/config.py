@@ -39,6 +39,7 @@ class MissionConfig:
     coverage_cell_m: float
     wall_margin_m: float
     obstacle_clearance_m: float
+    search_over_obstacles: bool
     cruise_speed_mps: float
     max_accel_mps2: float
     acceptance_radius_m: float
