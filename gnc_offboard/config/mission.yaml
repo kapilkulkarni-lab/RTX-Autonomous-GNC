@@ -46,8 +46,11 @@ mission_manager:
     cameras_file: ''
 
     # SEARCHING
-    search_pattern: lawnmower     # lawnmower | frontier | zone_sweep (comparison in SITL)
-    search_rows_along: x          # lawnmower rows run along field x or y
+    search_pattern: lawnmower     # lawnmower | inset_lawnmower | frontier | zone_sweep (comparison in SITL)
+                                  # inset_lawnmower: fewest rows tiling the whole field, each at
+                                  # its strip's center; ends 0.6 x half the down footprint from
+                                  # the wall (never inside wall_margin_m)
+    search_rows_along: x          # lawnmower / inset_lawnmower rows run along field x or y
     search_overlap: 0.2           # row overlap, as a fraction of the down camera's footprint width
     coverage_cell_m: 0.5          # coverage memory cell size
     wall_margin_m: 1.0            # TBD: fly no closer than this to the field edge
